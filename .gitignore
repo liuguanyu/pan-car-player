@@ -108,3 +108,4 @@ app/src/main/java/com/baidu/carplayer/config/BaiduConfig.java
 # Android Studio 本地状态
 .idea/emulatorDisplays.xml
 .idea/markdown.xml
+.workbuddy/

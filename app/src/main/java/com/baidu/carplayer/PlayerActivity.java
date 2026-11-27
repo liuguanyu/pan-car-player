@@ -463,11 +463,12 @@ public class PlayerActivity extends AppCompatActivity {
             // 不可见时不加载歌词，onStart 会为当前歌曲补发请求。
             requestLyricsFor(view.song);
         }
-        if (view.playingChangedFrom(previous)) {
-            renderPlayPause(view.playing);
+        boolean playingChanged = view.playingChangedFrom(previous);
+        if (playingChanged) {
+            renderPlaybackAnimation(view.playing);
         }
-        if (previous == null || previous.buffering != view.buffering) {
-            renderLoading(view.buffering);
+        if (previous == null || playingChanged || previous.buffering != view.buffering) {
+            renderPlayButton(view.playing, view.buffering);
         }
         if (previous == null || previous.playMode != view.playMode) {
             renderPlayMode(view.playMode);
@@ -830,24 +831,25 @@ public class PlayerActivity extends AppCompatActivity {
         playlistVisible = false;
     }
 
-    /** 缓冲/重试期间在播放键中央叠一个转圈，提示正在加载。 */
-    private void renderLoading(boolean loading) {
-        if (playLoading != null) {
-            playLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
+    /** 加载圈和播放/暂停图标共用按钮中心，缓冲时按钮仍可点击重试。 */
+    private void renderPlayButton(boolean playing, boolean loading) {
+        if (loading) {
+            playPauseButton.setImageDrawable(null);
+            playPauseButton.setContentDescription("加载中，点击重试");
+            playLoading.setVisibility(View.VISIBLE);
+        } else {
+            playLoading.setVisibility(View.GONE);
+            playPauseButton.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+            playPauseButton.setContentDescription(playing ? "暂停" : "播放");
         }
     }
 
-    /** 图标反映"是否真的在出声"：加载/卡住时显示播放键，点一下就是重试。 */
-    private void renderPlayPause(boolean playing) {
+    private void renderPlaybackAnimation(boolean playing) {
         if (playing) {
-            playPauseButton.setImageResource(R.drawable.ic_pause);
-            playPauseButton.setContentDescription("暂停");
             if (rotatingDiscView != null) rotatingDiscView.resumeRotation();
             if (rotatingTextView != null) rotatingTextView.resumeRotation();
             startShimmerAnimation();
         } else {
-            playPauseButton.setImageResource(R.drawable.ic_play);
-            playPauseButton.setContentDescription("播放");
             if (rotatingDiscView != null) rotatingDiscView.pauseRotation();
             if (rotatingTextView != null) rotatingTextView.pauseRotation();
             stopShimmerAnimation();
