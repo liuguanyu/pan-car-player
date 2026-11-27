@@ -4,11 +4,32 @@ in vec2 vUv;
 uniform float uHorizon;   // 地平线在 0..1（自顶向下）中的位置
 uniform float uTime;
 uniform float uWaterEnergy;
+uniform float uAspect;
+uniform float uSweep;
+uniform vec4 uTowers;
 uniform vec3  uGlowColor;
 out vec4 o;
 
 float hash(vec2 p){
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float searchlight(vec2 origin, float angle){
+    vec2 point = (vUv - origin) * vec2(1.0, uAspect);
+    vec2 axis = vec2(sin(angle), -cos(angle));
+    float along = dot(point, axis);
+    float across = abs(dot(point, vec2(axis.y, -axis.x)));
+    float topClearance = .025;
+    float reach = min(.105, max(0.0, origin.y - topClearance) * uAspect / -axis.y);
+    if (along <= 0.0 || along >= reach) return 0.0;
+
+    float width = .0017 + along * .075;
+    float cone = 1.0 - smoothstep(width * .20, width, across);
+    // 光束沿自身方向淡出，留出顶部余量，避免扫到上沿时出现硬切。
+    float tip = 1.0 - smoothstep(reach * .42, reach, along);
+    float edge = smoothstep(0.0, topClearance, vUv.y)
+               * smoothstep(0.0, .025, min(vUv.x, 1.0 - vUv.x));
+    return cone * smoothstep(0.0, .009, along) * exp(-along * 4.5) * tip * edge;
 }
 
 void main(){
@@ -47,5 +68,10 @@ void main(){
     float line = exp(-abs(h - uHorizon) * 55.0);
     sky += haze * line * .65;
 
+    float left = searchlight(uTowers.xy, .90 * sin(uSweep) + .32)
+               + .55 * searchlight(uTowers.xy, .90 * sin(uSweep) - .10);
+    float right = searchlight(uTowers.zw, -.95 * sin(uSweep + 1.12) - .27);
+    sky += (.64 + .36 * uWaterEnergy) *
+           (vec3(.24, .36, .55) * left + vec3(.42, .29, .54) * right);
     o = vec4(sky, 1.0);
 }

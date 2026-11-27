@@ -70,12 +70,19 @@ void main(){
     vec3 windowColor = mix(vec3(.95, .80, .52), vec3(.72, .86, 1.0),
                            hash(id * 1.7 + seed));
     float meter = smoothstep(t - .08, t + .08, vInfo.z);
-    vec3 col = body + windowColor * lit * brightness * flicker * (.40 + .60 * meter);
+    float sweep = .50 + .50 * sin(vWorld.x * 12.0 - uTime * 1.25);
+    vec3 facadeColor = mix(vec3(.12, .49, .88), vec3(.80, .23, .49), sweep);
+    float washLevel = min(1.0, vInfo.z * 1.40 + uWaterEnergy * .30);
+    float wash = (.045 + .22 * washLevel) * (.35 + .65 * meter)
+                 * mix(.38, 1.0, layer * .5) * (1.0 - .25 * abs(x));
+    vec3 facade = facadeColor * wash;
+    vec3 windows = windowColor * lit * brightness * flicker * (.40 + .60 * meter);
+    vec3 col = body + facade + windows;
 
     if (reflect > .5) {
         // 倒影：压暗、被水面拉丝、越远离地平线越淡
         float fade = exp(-depth * 6.0) * (.26 + .13 * wave);
-        o = vec4(windowColor * lit * brightness, fade * (.55 + .45 * meter));
+        o = vec4(windows + facade * 1.5, fade * (.55 + .45 * meter));
     } else {
         o = vec4(col, 1.0);
     }

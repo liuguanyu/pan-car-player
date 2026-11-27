@@ -41,6 +41,14 @@ public final class FireworksShow {
     private double lastBeat = Double.NaN;
     private float volleyCooldown;
     private float nextLaunch = .25f;
+    /** 终曲蓄能：高能量持续累积，满格触发一次齐射，随后冷却。 */
+    private float finaleCharge;
+    private float finaleReadyAt;
+    private static final float[] FINALE_X = {.50f, .27f, .73f, .10f, .90f};
+    private static final int[] FINALE_SHAPES = {TYPE_DOUBLE_RING, TYPE_PALM, TYPE_HEART, TYPE_FAN, TYPE_WILLOW};
+    private static final float FINALE_INTERVAL = .18f;
+    private float finaleStart;
+    private int finaleShot = FINALE_X.length;
     private long launchCount;
     private float aspect = .272f;
 
@@ -66,6 +74,9 @@ public final class FireworksShow {
         nextLaunch = .25f;
         seed = 20260101L;
         launchCount = 0;
+        finaleCharge = 0f;
+        finaleReadyAt = 0f;
+        finaleShot = FINALE_X.length;
     }
 
     public void update(float dt, Audio a) {
@@ -77,6 +88,14 @@ public final class FireworksShow {
         boolean beat = a.beatConfidence > .40f && Double.isFinite(lastBeat)
                 && Math.floor(a.beatPosition) > Math.floor(lastBeat);
         lastBeat = a.beatPosition;
+        updateFinale(a, dt);
+        if (finaleShot < FINALE_X.length) {
+            if (time >= finaleStart + FINALE_INTERVAL * finaleShot) {
+                launch(a, FINALE_X[finaleShot], FINALE_SHAPES[finaleShot], 1.4f);
+                finaleShot++;
+            }
+            return;
+        }
         boolean audible = Math.max(a.volume, Math.max(a.bass, a.mid)) > .025f;
         if (time < nextLaunch) return;
         if (beat || a.flux > .20f || time >= nextLaunch + (audible ? .65f : 2f)
@@ -92,18 +111,41 @@ public final class FireworksShow {
         }
     }
 
+    /** 持续高能触发五发错峰齐射，冷却结束后重新蓄能。 */
+    private void updateFinale(Audio a, float dt) {
+        if (time < finaleReadyAt) return;
+        float energy = energy(a);
+        if (energy > .32f) finaleCharge += dt * (energy - .32f) * .7f;
+        else finaleCharge = Math.max(0f, finaleCharge - dt * .15f);
+        if (finaleCharge < 1f) return;
+        finaleCharge = 0f;
+        finaleReadyAt = time + 14f;
+        finaleStart = time;
+        finaleShot = 0;
+        nextLaunch = time + 1.75f;
+    }
+
+    private static float energy(Audio audio) {
+        return clamp01(Math.max(audio.volume, Math.max(audio.bass, audio.mid) * .8f) * 2.2f);
+    }
+
     /** 立即放一发；lateral 为横向偏好（0..1），用于齐射时散开。 */
     public void launch(Audio a, float lateral) {
-        float energy = clamp01(Math.max(a.volume, Math.max(a.bass, a.mid) * .8f) * 2.2f);
-        float radius = Math.min(.095f, aspect * (.205f + .052f * energy + .025f * unit()));
+        launch(a, lateral, -1, 1f);
+    }
+
+    private void launch(Audio a, float lateral, int forcedType, float sizeScale) {
+        float energy = energy(a);
+        float radius = Math.min(Math.min(.115f, aspect * .29f),
+                aspect * (.205f + .052f * energy + .025f * unit()) * sizeScale);
         float x = clamp(.12f + lateral * .76f + (unit() - .5f) * .18f,
                 radius * 1.16f + .015f, .985f - radius * 1.16f);
         // 给外圈留出天顶余量，高能段在同一片天空里获得更大花冠。
         float apexY = Math.max(radius * .90f + aspect * .035f,
                 aspect * (.263f + .025f * unit()));
-        int type = chooseType(a);
+        int type = forcedType >= 0 ? forcedType : chooseType(a);
 
-        int particles = (int) (110f + 110f * energy);
+        int particles = Math.min(MAX_PARTICLES, (int) ((110f + 110f * energy) * sizeScale));
         float duration = 1.5f + .9f * unit();
         float[] palette = a.centroid > .5f ? COOL : WARM;
         int colorIndex = (int) (unit() * 3f) * 3;

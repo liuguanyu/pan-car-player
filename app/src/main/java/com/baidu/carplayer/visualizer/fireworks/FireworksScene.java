@@ -60,8 +60,8 @@ public final class FireworksScene {
         long state = newSeed * 6364136223846793005L + 1442695040888963407L;
         // 远层最多、最矮；近层最少、最高。三层叠出纵深。
         addLayer(LAYER_FAR, 34, .30f, .60f, .007f, .016f, state);
-        addLayer(LAYER_MID, 20, .45f, .78f, .010f, .024f, state ^ 0x9E3779B97F4A7C15L);
-        addLayer(LAYER_NEAR, 12, .58f, .92f, .016f, .034f, state ^ 0x2545F4914F6CDD1DL);
+        addLayer(LAYER_MID, 20, .32f, .57f, .010f, .024f, state ^ 0x9E3779B97F4A7C15L);
+        addLayer(LAYER_NEAR, 12, .36f, .64f, .016f, .034f, state ^ 0x2545F4914F6CDD1DL);
         addLandmarks();
         applyHorizonScale();
     }
@@ -97,9 +97,9 @@ public final class FireworksScene {
 
     /** 几座有辨识度的轮廓：中环收分塔、三角桁架塔、超高塔、会展弧形屋顶。 */
     private void addLandmarks() {
-        add(.30f, .028f, .96f, LAYER_NEAR, STYLE_SETBACK, .21f);   // IFC 式收分塔
+        add(.30f, .028f, .73f, LAYER_NEAR, STYLE_SETBACK, .21f);   // IFC 式收分塔
         add(.44f, .024f, .84f, LAYER_NEAR, STYLE_AFRAME, .47f);    // 三角桁架
-        add(.62f, .022f, .99f, LAYER_NEAR, STYLE_SETBACK, .63f);   // 超高塔
+        add(.62f, .022f, .79f, LAYER_NEAR, STYLE_SETBACK, .63f);   // 超高塔
         add(.78f, .062f, .44f, LAYER_NEAR, STYLE_ARCH, .85f);      // 弧形屋顶
     }
 

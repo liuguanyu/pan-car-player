@@ -23,6 +23,36 @@ public class FireworksShowTest {
         }
     }
 
+    @Test public void sustainedEnergySchedulesFiveSpacedBurstsAndThenCoolsDown() {
+        FireworksShow show = new FireworksShow();
+        FireworksShow.Audio audio = new FireworksShow.Audio();
+        audio.bass = .7f;
+        show.update(.05f, audio);
+        for (int frame = 1; frame < 80; frame++) show.update(.05f, audio);
+
+        float[] bursts = show.data();
+        int count = 0;
+        float lastLaunch = 0f;
+        for (int slot = 0; slot < show.used(); slot++) {
+            int i = slot * FireworksShow.FLOATS_PER_BURST;
+            if (bursts[i + FireworksShow.F_PARTICLES] != FireworksShow.MAX_PARTICLES) continue;
+            float launch = bursts[i + FireworksShow.F_SHELL_TIME];
+            assertTrue(launch > 2f);
+            if (count > 0) assertTrue(launch - lastLaunch >= .149f);
+            lastLaunch = launch;
+            count++;
+        }
+        assertTrue("expected five finale launches, got " + count, count == 5);
+
+        for (int frame = 0; frame < 220; frame++) show.update(.05f, audio);
+        for (int slot = 0; slot < show.used(); slot++) {
+            int i = slot * FireworksShow.FLOATS_PER_BURST;
+            if (bursts[i + FireworksShow.F_PARTICLES] == FireworksShow.MAX_PARTICLES) {
+                assertTrue(bursts[i + FireworksShow.F_SHELL_TIME] <= lastLaunch);
+            }
+        }
+    }
+
     @Test public void MusicProfilesCanSelectAllEightShapes() {
         FireworksShow show = new FireworksShow();
         FireworksShow.Audio audio = new FireworksShow.Audio();

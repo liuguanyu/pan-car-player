@@ -42,7 +42,7 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
     private int uInst, uAspect, uHorizon, uFlip, uStretch, uTime;
 
     private int particleProgram, uBurst, uDetails, uView, uColor;
-    private int uSkyEnergy, uWaterEnergy, uWaterline;
+    private int uSkyEnergy, uWaterEnergy, uWaterline, uTowers, uSweep, uSkyAspect;
     private final FireworksShow show = new FireworksShow();
     private final FireworksShow.Audio audio = new FireworksShow.Audio();
     private final AudioAnalyzer analyzer = new AudioAnalyzer();
@@ -50,7 +50,7 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
     private final float[] previous = new float[128];
     private final float[] meters = new float[16];
     private byte[] previousFft;
-    private float waterEnergy;
+    private float waterEnergy, sweep;
 
     private final FireworksScene scene = new FireworksScene();
     private final float[] upload = new float[FireworksScene.MAX_BUILDINGS * STRIDE];
@@ -95,6 +95,9 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         uTime = GLES30.glGetUniformLocation(buildingProgram, "uTime");
 
         uSkyEnergy = GLES30.glGetUniformLocation(skyProgram, "uWaterEnergy");
+        uTowers = GLES30.glGetUniformLocation(skyProgram, "uTowers");
+        uSweep = GLES30.glGetUniformLocation(skyProgram, "uSweep");
+        uSkyAspect = GLES30.glGetUniformLocation(skyProgram, "uAspect");
         uWaterEnergy = GLES30.glGetUniformLocation(buildingProgram, "uWaterEnergy");
         uWaterline = GLES30.glGetUniformLocation(buildingProgram, "uWaterline");
         uBurst = GLES30.glGetUniformLocation(particleProgram, "uBurst");
@@ -134,6 +137,9 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
             time += dt;
             updateAudio(dt);
             show.update(dt, audio);
+            float tempo = audio.beatConfidence > .4f ? Math.min(2.8f, 1000f / audio.periodMs) : 1f;
+            sweep += dt * (.26f + .23f * tempo + .22f * waterEnergy);
+            if (sweep >= 6.283185f) sweep -= 6.283185f;
         }
 
         GLES30.glClearColor(.012f, .018f, .032f, 1f);
@@ -183,6 +189,7 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         long now = android.os.SystemClock.uptimeMillis();
         audio.beatPosition = source.beatPosition(now);
         audio.beatConfidence = source.beatConfidence(now);
+        audio.periodMs = Math.max(250f, source.periodMs());
         float smoothing = Math.min(1f, dt * 7f);
         waterEnergy += (Math.min(1f, audio.bass * 4f) - waterEnergy) * smoothing;
         for (int i = 0; i < meters.length; i++) {
@@ -229,6 +236,12 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(uSkyHorizon, horizon);
         GLES30.glUniform1f(uSkyTime, time);
         GLES30.glUniform1f(uSkyEnergy, waterEnergy);
+        GLES30.glUniform1f(uSkyAspect, scene.aspect());
+        GLES30.glUniform1f(uSweep, sweep);
+        FireworksScene.Building left = scene.buildings()[scene.count() - 4];
+        FireworksScene.Building right = scene.buildings()[scene.count() - 2];
+        GLES30.glUniform4f(uTowers, left.x, (scene.horizonY() - left.height) / scene.aspect(),
+                right.x, (scene.horizonY() - right.height) / scene.aspect());
         // 暖色光污染：靠近地平线的城市辉光
         GLES30.glUniform3f(uSkyGlow, .32f, .21f, .14f);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
