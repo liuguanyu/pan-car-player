@@ -25,6 +25,16 @@
             android:textStyle="bold" />
 
         <ImageButton
+            android:id="@+id/settings_button"
+            android:layout_width="@dimen/icon_button_size"
+            android:layout_height="@dimen/icon_button_size"
+            android:src="@drawable/ic_settings"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="设置"
+            android:layout_marginEnd="@dimen/spacing_small"
+            app:tint="@android:color/white" />
+
+        <ImageButton
             android:id="@+id/add_playlist_button"
             android:layout_width="@dimen/icon_button_size"
             android:layout_height="@dimen/icon_button_size"

@@ -25,6 +25,7 @@ import com.baidu.carplayer.adapter.PlaylistAdapter;
 import com.baidu.carplayer.backup.PlaylistTransferController;
 import com.baidu.carplayer.manager.PlaylistManager;
 import com.baidu.carplayer.ui.LoadGate;
+import com.baidu.carplayer.update.UpdateController;
 import com.baidu.carplayer.ui.DialogStripes;
 import com.baidu.carplayer.model.Playlist;
 import com.baidu.carplayer.repository.CloudFileRepository;
@@ -68,6 +69,7 @@ public class MainActivity extends AppCompatActivity implements PlaylistAdapter.O
     
     private CloudFileRepository cloudFiles;
     private PlaylistTransferController transfer;
+    private UpdateController updates;
 
     private ServiceConnection serviceConnection = new ServiceConnection() {
         @Override
@@ -96,6 +98,8 @@ public class MainActivity extends AppCompatActivity implements PlaylistAdapter.O
         initData();
         // 必须在 onCreate 中创建：内部注册页面结果回调
         transfer = new PlaylistTransferController(this, playlistManager, this::loadPlaylists);
+        updates = new UpdateController(this);
+        findViewById(R.id.settings_button).setOnClickListener(v -> updates.showSettings());
         
         // 服务绑定放在 onStart，与 onStop 配对。
     }
@@ -512,7 +516,18 @@ public class MainActivity extends AppCompatActivity implements PlaylistAdapter.O
     @Override
     protected void onResume() {
         super.onResume();
+        updates.setResumed(true);
         // 刷新播放列表（可能在其他页面修改了）
         loadPlaylists();
+    }
+
+    @Override protected void onPause() {
+        updates.setResumed(false);
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        updates.close();
+        super.onDestroy();
     }
 }

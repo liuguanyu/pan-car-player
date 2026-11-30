@@ -109,3 +109,4 @@ app/src/main/java/com/baidu/carplayer/config/BaiduConfig.java
 .idea/emulatorDisplays.xml
 .idea/markdown.xml
 .workbuddy/
+/update.properties

@@ -12,6 +12,14 @@ def releaseProp = { String name -> project.findProperty(name) ?: signingProps.ge
 def hasReleaseSigning = ['RELEASE_STORE_FILE', 'RELEASE_STORE_PASSWORD', 'RELEASE_KEY_ALIAS', 'RELEASE_KEY_PASSWORD']
         .every { releaseProp(it) }
 
+// 更新源由本机配置或 Gradle 属性注入。未配置时关闭更新入口的网络请求。
+def updateProps = new Properties()
+def updateFile = rootProject.file('update.properties')
+if (updateFile.isFile()) {
+    updateFile.withInputStream { updateProps.load(it) }
+}
+def updateBaseUrl = (project.findProperty('UPDATE_BASE_URL') ?: updateProps.getProperty('UPDATE_BASE_URL', '')).toString().trim()
+
 android {
     namespace 'com.baidu.carplayer'
     compileSdk 33
@@ -20,8 +28,9 @@ android {
         applicationId "com.baidu.carplayer"
         minSdk 28
         targetSdk 33
-        versionCode 10
+        versionCode 15
         versionName "1.5.4"
+        buildConfigField "String", "UPDATE_BASE_URL", groovy.json.JsonOutput.toJson(updateBaseUrl)
         
         multiDexEnabled true
 

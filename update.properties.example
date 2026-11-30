@@ -1,0 +1,2 @@
+# 复制到 update.properties 后填写发布目录的 HTTPS 地址
+UPDATE_BASE_URL=https://updates.example.com/player/
