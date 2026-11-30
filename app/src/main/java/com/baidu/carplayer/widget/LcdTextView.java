@@ -84,8 +84,12 @@ public final class LcdTextView extends View {
     public LcdTextView(Context context, AttributeSet attrs) {
         super(context, attrs);
         segPaint.setStyle(Paint.Style.FILL);
-        glowPaint.setStyle(Paint.Style.FILL);
         ghostPaint.setStyle(Paint.Style.FILL);
+        // 辉光用描边铺在段轮廓外侧：硬件加速下 BlurMaskFilter 不可用，
+        // 之前用同几何的实心蒙版会被实心段完全遮住，等于没有辉光
+        glowPaint.setStyle(Paint.Style.STROKE);
+        glowPaint.setStrokeJoin(Paint.Join.ROUND);
+        glowPaint.setStrokeCap(Paint.Cap.ROUND);
         // 默认尺寸跟 sp 走，和普通 TextView 手感一致
         float sp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f,
                 getResources().getDisplayMetrics());
@@ -154,6 +158,12 @@ public final class LcdTextView extends View {
         invalidate();
     }
 
+    /** 未点亮段的残留色（含透明度）。跟着点亮色走才不会在换主题时变脏。 */
+    public void setGhostColor(int color) {
+        ghostColor = color;
+        invalidate();
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int n = Math.max(1, text.length());
         int w = Math.round(n * glyphWidth + (n - 1) * charGap) + getPaddingLeft() + getPaddingRight();
@@ -203,8 +213,10 @@ public final class LcdTextView extends View {
         for (int i = 0; i < segs.length; i++) {
             if ((mask & (1 << i)) == 0) continue;
             quad(segs[i]);
+            // 一圈外描边近似 bloom；再细再淡，否则会在段间空隙里堆出一块实心亮块
             glowPaint.setColor(digitColor);
-            glowPaint.setAlpha(52);
+            glowPaint.setStrokeWidth(stroke * .55f);
+            glowPaint.setAlpha(64);
             canvas.drawPath(path, glowPaint);
             segPaint.setColor(digitColor);
             segPaint.setAlpha(255);

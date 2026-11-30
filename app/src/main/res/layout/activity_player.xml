@@ -54,24 +54,41 @@
                 android:gravity="center_vertical"
                 android:layout_marginStart="@dimen/spacing_normal" />
 
-            <!-- 实时车速（GPS）：七段数码管数字 + 单位，静止或无定位时自动隐藏 -->
-            <com.baidu.carplayer.widget.LcdTextView
-                android:id="@+id/speed_text"
+            <!-- 实时车速（GPS）：仪表式绿色液晶数字 + 单位，静止或无定位时自动隐藏。
+                 数字自带深色液晶屏底，标题栏随车速变暖时仍然高对比 -->
+            <LinearLayout
+                android:id="@+id/speed_panel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/bg_lcd_panel"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:layout_marginStart="4dp"
                 android:layout_marginEnd="6dp"
-                android:visibility="gone" />
+                android:visibility="gone">
 
-            <TextView
-                android:id="@+id/speed_unit"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:singleLine="true"
-                android:text="km/h"
-                android:textSize="13sp"
-                android:textColor="@color/car_text_secondary"
-                android:visibility="gone" />
+                <com.baidu.carplayer.widget.LcdTextView
+                    android:id="@+id/speed_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:padding="1dp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/speed_unit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:singleLine="true"
+                    android:text="km/h"
+                    android:textSize="11sp"
+                    android:layout_marginStart="4dp"
+                    android:textColor="@color/lcd_unit_green"
+                    android:visibility="gone" />
+
+            </LinearLayout>
 
             <!-- 连接状态：Wi-Fi / 热点（未连接时半透明）。属于状态指示，不是播放控制 -->
             <ImageButton

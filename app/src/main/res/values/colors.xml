@@ -23,6 +23,11 @@
     <color name="car_text_secondary">#FFB3B3B3</color>
     <color name="car_divider">#FF333333</color>
     <color name="card_background">#FF1E1E1E</color>
+
+    <!-- 仪表液晶屏：经典绿色数码管；未点亮段用同一绿色的低透明度残留 -->
+    <color name="lcd_digit_green">#FF4DFF8C</color>
+    <color name="lcd_ghost_green">#3329A35E</color>
+    <color name="lcd_unit_green">#FF9BE8B8</color>
     
     <!-- 播放控制相关颜色 -->
     <color name="playback_background">#FF252525</color>

@@ -81,6 +81,7 @@ public class PlayerActivity extends AppCompatActivity {
     private LinearLayout controlBar;
     private com.baidu.carplayer.widget.LcdTextView speedText;
     private TextView speedUnit;
+    private LinearLayout speedPanel;
     /** 实时车速（GPS）：只用于显示与配色，不记录轨迹。 */
     private com.baidu.carplayer.vehicle.SpeedMonitor speedMonitor;
     /** 当前车速（平滑后），0 表示静止。 */
@@ -224,6 +225,7 @@ public class PlayerActivity extends AppCompatActivity {
         controlBar = findViewById(R.id.control_bar);
         speedText = findViewById(R.id.speed_text);
         speedUnit = findViewById(R.id.speed_unit);
+        speedPanel = findViewById(R.id.speed_panel);
         currentTime = findViewById(R.id.current_time);
         audioInfo = findViewById(R.id.audio_info);
         totalTime = findViewById(R.id.total_time);
@@ -1081,24 +1083,25 @@ public class PlayerActivity extends AppCompatActivity {
         if (speedText != null) {
             boolean show = valid && kmh >= 1f;
             speedText.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (speedPanel != null) {
+                speedPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            }
             if (speedUnit != null) {
                 speedUnit.setVisibility(show ? View.VISIBLE : View.GONE);
-                // 单位跟随数字的强调色，但淡一档，保持层级
-                speedUnit.setTextColor((com.baidu.carplayer.vehicle.SpeedTheme.accent(kmh)
-                        & 0x00ffffff) | 0xb0000000);
             }
             if (show) {
                 // 四舍五入：87.6 应显示 88，而不是被截断成 87
                 boolean first = speedText.getText().isEmpty();
                 if (first) {
-                    // 数字尺寸只设一次，保证和标题栏协调
+                    // 液晶数字加宽，确保七段之间保留清晰的间隙。
                     float sp = getResources().getDisplayMetrics().scaledDensity;
-                    speedText.setSize(sp * 3.1f, sp * 10f, sp * 21f, sp * 5f);
+                    speedText.setSize(sp * 3.2f, sp * 17f, sp * 30f, sp * 4.6f);
+                    speedText.setGhost(true);
+                    speedText.setGhostColor(getColor(R.color.lcd_ghost_green));
+                    speedText.setDigitColor(getColor(R.color.lcd_digit_green));
                 }
-                speedText.setDigitColor(com.baidu.carplayer.vehicle.SpeedTheme.accent(kmh));
                 // 首帧直接显示，之后像里程表一样滚动到新车速
                 speedText.setTextNumber(Math.round(kmh), !first);
-                speedText.setDigitColor(com.baidu.carplayer.vehicle.SpeedTheme.accent(kmh));
             }
         }
         updateHeaderGradient();

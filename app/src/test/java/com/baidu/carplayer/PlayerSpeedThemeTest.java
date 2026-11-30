@@ -53,6 +53,27 @@ public class PlayerSpeedThemeTest {
         assertEquals("km/h", ((TextView) a.findViewById(R.id.speed_unit)).getText().toString());
     }
 
+    /** 车速用绿色液晶：数字必须绿主导，鬼影段必须比数字淡，否则会抢读数。 */
+    @Test public void speedDigitsAreGreenLcd() {
+        PlayerActivity a = activity();
+        int digit = a.getColor(R.color.lcd_digit_green);
+        int ghost = a.getColor(R.color.lcd_ghost_green);
+        assertTrue("绿应明显强于红：" + Integer.toHexString(digit),
+                android.graphics.Color.green(digit) > android.graphics.Color.red(digit) + 100);
+        assertTrue("绿应明显强于蓝：" + Integer.toHexString(digit),
+                android.graphics.Color.green(digit) > android.graphics.Color.blue(digit) + 80);
+        assertTrue("鬼影段应比点亮段淡得多",
+                android.graphics.Color.alpha(ghost) < android.graphics.Color.alpha(digit) / 3);
+    }
+
+    @Test public void speedPanelHidesWithTheReadout() {
+        PlayerActivity a = activity();
+        a.applySpeed(60f, true);
+        assertEquals(View.VISIBLE, a.findViewById(R.id.speed_panel).getVisibility());
+        a.applySpeed(0f, false);
+        assertEquals(View.GONE, a.findViewById(R.id.speed_panel).getVisibility());
+    }
+
     @Test public void headerAndControlBarAreRedrawnAsGradients() {
         PlayerActivity a = activity();
         a.applySpeed(0f, true);
