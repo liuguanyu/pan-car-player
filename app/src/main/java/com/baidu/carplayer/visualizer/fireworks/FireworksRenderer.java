@@ -37,9 +37,9 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
     private boolean failed;
     private int w = 1, h = 1;
 
-    private int skyProgram, buildingProgram, vao, instTex;
+    private int skyProgram, buildingProgram, vao, instTex, windowTex;
     private int uSkyHorizon, uSkyTime, uSkyGlow;
-    private int uInst, uAspect, uHorizon, uFlip, uStretch, uTime;
+    private int uInst, uWindows, uAspect, uHorizon, uFlip, uStretch, uTime;
 
     private int particleProgram, uBurst, uDetails, uView, uColor;
     private int uSkyEnergy, uWaterEnergy, uWaterline, uTowers, uSweep, uSkyAspect;
@@ -88,6 +88,7 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         uSkyTime = GLES30.glGetUniformLocation(skyProgram, "uTime");
         uSkyGlow = GLES30.glGetUniformLocation(skyProgram, "uGlowColor");
         uInst = GLES30.glGetUniformLocation(buildingProgram, "uInst");
+        uWindows = GLES30.glGetUniformLocation(buildingProgram, "uWindows");
         uAspect = GLES30.glGetUniformLocation(buildingProgram, "uAspect");
         uHorizon = GLES30.glGetUniformLocation(buildingProgram, "uHorizon");
         uFlip = GLES30.glGetUniformLocation(buildingProgram, "uFlip");
@@ -117,6 +118,40 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
                 FireworksScene.MAX_BUILDINGS * 2, 1, 0,
                 GLES30.GL_RGBA, GLES30.GL_FLOAT, null);
         scene.generate(20260101L);
+        GLES30.glGenTextures(1, ids, 0);
+        windowTex = ids[0];
+        uploadWindows();
+    }
+
+    private void uploadWindows() {
+        final int columns = 7, rows = 18;
+        int width = columns * rows;
+        ByteBuffer pixels = ByteBuffer.allocateDirect(width * scene.count() * 4);
+        for (int i = 0; i < scene.count(); i++) {
+            float seed = scene.buildings()[i].seed;
+            for (int y = 0; y < rows; y++) {
+                for (int x = 0; x < columns; x++) {
+                    float occupancy = windowHash(x + seed * 91.7f, y + seed * 13.3f);
+                    float tint = windowHash(x * 1.7f + seed, y * 1.7f + seed);
+                    pixels.put((byte) Math.round(occupancy * 255f));
+                    pixels.put((byte) Math.round(tint * 255f));
+                    pixels.put((byte) (occupancy >= .58f ? 255 : 0));
+                    pixels.put((byte) 255);
+                }
+            }
+        }
+        pixels.flip();
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, windowTex);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, scene.count(), 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels);
+    }
+
+    private static float windowHash(float x, float y) {
+        float phase = x * 12.9898f + y * 78.233f;
+        float value = (float) Math.sin(phase) * 43758.5453f;
+        return value - (float) Math.floor(value);
     }
 
     @Override public void onSurfaceChanged(GL10 unused, int width, int height) {
@@ -195,8 +230,20 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         for (int i = 0; i < meters.length; i++) {
             int lo = 1 + (i * i * 127) / 256;
             int hi = 1 + ((i + 1) * (i + 1) * 127) / 256;
-            float value = AudioAnalyzer.average(magnitudes, lo, Math.min(count, Math.max(lo + 1, hi)));
-            meters[i] += (Math.min(1f, value * 5f) - meters[i]) * smoothing;
+            int end = Math.min(count, Math.max(lo + 1, hi));
+            float value = AudioAnalyzer.average(magnitudes, lo, end);
+            float high = Math.max(0f, (i - 7f) / (meters.length - 8f));
+            float target = value * 5f;
+            if (high > 0f) {
+                float peak = 0f;
+                for (int bin = lo; bin < end; bin++) peak = Math.max(peak, magnitudes[bin]);
+                // 高频段较宽，保留少量镲片等窄峰，再渐进增加增益。压低 FFT 量化底噪。
+                float compensated = Math.max(0f, value + (peak - value) * .33f * high - .012f);
+                target = Math.min(1f, compensated * (5f + 9f * high));
+            }
+            target = Math.min(1f, target);
+            float response = high > 0f && target < meters[i] ? Math.min(1f, dt * 3.5f) : smoothing;
+            meters[i] += (target - meters[i]) * response;
         }
     }
 
@@ -254,9 +301,9 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
             FireworksScene.Building b = list[i];
             // x, y(未用), halfW, height
             put(n++, b.x, 0f, b.halfW, b.height);
-            // layer + style/4 打包, seed, 预留
+            // layer + style/4 打包, 预留, 频谱幅度, 预留
             int band = Math.min(meters.length - 1, (int) (b.x * meters.length));
-            put(n++, b.layer + b.style * .25f, b.seed, meters[band], 0f);
+            put(n++, b.layer + b.style * .25f, 0f, meters[band], 0f);
         }
         return scene.count();
     }
@@ -283,6 +330,10 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, instTex);
         GLES30.glUniform1i(uInst, 0);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, windowTex);
+        GLES30.glUniform1i(uWindows, 1);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
         GLES30.glUniform1f(uAspect, scene.aspect());
         GLES30.glUniform1f(uHorizon, scene.horizonY());
         GLES30.glUniform1f(uFlip, reflection ? 1f : 0f);

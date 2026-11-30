@@ -7,7 +7,7 @@ uniform float uStretch;   // 倒影竖直拉伸
 out vec2 vUv;
 out vec2 vWorld;
 flat out float vHalfWidth;
-flat out vec4 vInfo;      // xy=层/样式打包, z=seed, w=倒影强度
+flat out vec4 vInfo;      // layer + style/4, unused, meter, window lookup row
 
 void main(){
     vec4 g = texelFetch(uInst, ivec2(gl_InstanceID * 2, 0), 0);
@@ -34,6 +34,6 @@ void main(){
     vUv = vec2((x - g.x) / (2.0 * halfW) + .5, t);
     vWorld = vec2(x, y / uAspect);
     vHalfWidth = halfW;
-    vInfo = vec4(m.x, m.y, m.z, uFlip);
+    vInfo = vec4(m.x, 0.0, m.z, float(gl_InstanceID));
     gl_Position = vec4(x * 2.0 - 1.0, 1.0 - y / uAspect * 2.0, 0.0, 1.0);
 }
