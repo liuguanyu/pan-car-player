@@ -26,6 +26,7 @@
         <item name="colorSurface">@color/car_surface</item>
         <item name="colorOnSurface">@color/car_text_primary</item>
         <item name="android:colorBackground">@color/car_surface</item>
+        <item name="android:colorBackgroundFloating">@color/car_surface</item>
         <item name="android:textColorPrimary">@color/car_text_primary</item>
         <item name="android:textColorSecondary">@color/car_text_secondary</item>
         <item name="android:textColorAlertDialogListItem">@color/car_text_primary</item>

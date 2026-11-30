@@ -1,12 +1,12 @@
 package com.baidu.carplayer.backup;
 
 import android.Manifest;
-import android.app.ProgressDialog;
 import android.content.Intent;
 import android.media.MediaScannerConnection;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResult;
@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.baidu.carplayer.FileBrowserActivity;
 import com.baidu.carplayer.LocalFileBrowserActivity;
+import com.baidu.carplayer.R;
 import com.baidu.carplayer.browser.BrowserMode;
 import com.baidu.carplayer.concurrent.AppExecutors;
 import com.baidu.carplayer.manager.PlaylistManager;
@@ -78,14 +79,14 @@ public final class PlaylistTransferController {
     // ---------------------------------------------------------------- 入口
 
     public void showMenu() {
-        DialogStripes.show(new AlertDialog.Builder(activity)
+        DialogStripes.show(new AlertDialog.Builder(activity, R.style.Theme_CarPlayer_Dialog)
                 .setItems(new String[]{"导入列表", "导出列表"}, (d, which) -> {
                     if (which == 0) startImport(); else startExport();
                 }));
     }
 
     public void startImport() {
-        DialogStripes.show(new AlertDialog.Builder(activity)
+        DialogStripes.show(new AlertDialog.Builder(activity, R.style.Theme_CarPlayer_Dialog)
                 .setTitle("导入列表")
                 .setItems(new String[]{"从本机文件导入", "从百度网盘导入"}, (d, which) -> {
                     if (which == 0) {
@@ -224,7 +225,7 @@ public final class PlaylistTransferController {
 
     private void runExport(String progressText, ExportSink sink) {
         List<Playlist> selected = new ArrayList<>(pendingExport);
-        ProgressDialog progress = progress(progressText);
+        AlertDialog progress = progress(progressText);
         AppExecutors.getInstance().networkIO().execute(() -> {
             String message;
             try {
@@ -251,7 +252,7 @@ public final class PlaylistTransferController {
     }
 
     private void importFrom(TextSource source) {
-        ProgressDialog progress = progress("正在读取备份文件...");
+        AlertDialog progress = progress("正在读取备份文件...");
         AppExecutors.getInstance().networkIO().execute(() -> {
             try {
                 PlaylistBackupCodec.ParsedBackup backup = PlaylistBackupCodec.parse(source.read());
@@ -285,7 +286,7 @@ public final class PlaylistTransferController {
         }
         String title = "导入预览：" + lists.size() + " 个列表，" + backup.totalSongs() + " 首"
                 + (backup.totalSkipped() > 0 ? "，跳过 " + backup.totalSkipped() + " 个无效条目" : "");
-        DialogStripes.show(new AlertDialog.Builder(activity)
+        DialogStripes.show(new AlertDialog.Builder(activity, R.style.Theme_CarPlayer_Dialog)
                 .setTitle(title)
                 .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton("导入", (d, w) -> {
@@ -301,7 +302,7 @@ public final class PlaylistTransferController {
     }
 
     private void runImport(List<BackupPlaylist> selected) {
-        ProgressDialog progress = progress("正在导入...");
+        AlertDialog progress = progress("正在导入...");
         playlistManager.importPlaylists(selected, new PlaylistManager.OnResultListener() {
             @Override public void onSuccess(Object result) {
                 int songs = 0;
@@ -405,15 +406,19 @@ public final class PlaylistTransferController {
         return false;
     }
 
-    private ProgressDialog progress(String text) {
-        ProgressDialog d = new ProgressDialog(activity);
-        d.setMessage(text);
-        d.setCancelable(false);
-        d.show();
-        return d;
+    private AlertDialog progress(String text) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity, R.style.Theme_CarPlayer_Dialog);
+        FrameLayout box = new FrameLayout(builder.getContext());
+        int pad = Math.round(24 * activity.getResources().getDisplayMetrics().density);
+        box.setPadding(pad, 0, pad, pad);
+        ProgressBar bar = new ProgressBar(builder.getContext(), null, android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        box.addView(bar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        return builder.setMessage(text).setView(box).setCancelable(false).show();
     }
 
-    private void dismiss(ProgressDialog d) {
+    private void dismiss(AlertDialog d) {
         if (d.isShowing() && !activity.isDestroyed()) d.dismiss();
     }
 
