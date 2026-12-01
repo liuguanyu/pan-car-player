@@ -6,8 +6,7 @@ package com.baidu.carplayer.visualizer.breakout;
  * <p>坐标：x ∈ [0,1]，y ∈ [0,aspect]，y 向下；aspect = 视图高/宽，
  * 这样圆在任意屏幕上都是圆。固定步长 1/120s 推进，音频事件在每帧更新一次。
  *
- * <p>球永不掉落由三层保证：解析展开反射求落点 → 挡板临界阻尼追踪 + 磁吸修正 →
- * 底边托底强制反弹。前两层让接球看起来自然，第三层保证不变量。
+ * <p>挡板预测落点并移动到接球位置。接触偏移决定反弹角度，漏接时球出局。
  */
 public final class BreakoutScene {
     public static final int COLS = 10;
@@ -79,6 +78,9 @@ public final class BreakoutScene {
 
     private float aspect = .6f;
     private float accumulator, time, colorT, rescueFlash;
+    private static final float RESTART_DELAY = 1.2f;
+    private static final float PADDLE_MAX_SPEED = 1.8f;
+    private float restartAt;
     private float emaBass, emaMid, emaVolume, emaTreble, quietTime;
     private double lastBeat = Double.NaN;
     private long beatCount;
@@ -97,7 +99,7 @@ public final class BreakoutScene {
     private GlyphPattern.Spec glyph;
     private int glyphCount;
     private boolean ghost;
-    private int rebounds;
+    private long glyphRound;
     private final Shock[] shocks = new Shock[MAX_SHOCKS];
     private final Paddle paddle = new Paddle();
     private int shockCursor;
@@ -142,6 +144,7 @@ public final class BreakoutScene {
 
     public void setGlyph(GlyphPattern.Spec pattern) {
         readGlyph(pattern);
+        glyphRound = 0;
         reset();
     }
 
@@ -154,7 +157,7 @@ public final class BreakoutScene {
 
     public void reset() {
         ghost = true;
-        rebounds = 0;
+        restartAt = 0f;
         accumulator = time = colorT = rescueFlash = shockwaveFlash = 0f;
         emaBass = emaMid = emaVolume = emaTreble = quietTime = 0f;
         lastBeat = Double.NaN;
@@ -194,16 +197,16 @@ public final class BreakoutScene {
 
         if (glyph != null) {
             // 全频平均值会被低能量 FFT bin 拉低，低频或中频有信号时也能点亮。
-            float activity = Math.max(emaVolume, Math.max(emaBass, emaMid));
+            float activity = Math.max(Math.max(emaVolume, emaTreble), Math.max(emaBass, emaMid));
             if (activity < .008f) ghost = true;
             else if (activity > .018f) ghost = false;
         }
-        handleAudio(a, dt);
+        if (restartAt == 0f) handleAudio(a, dt);
         accumulator += dt;
         int guard = 0;
         while (accumulator >= STEP && guard++ < 8) {
-            step(STEP);
             accumulator -= STEP;
+            step(STEP);
         }
     }
 
@@ -272,36 +275,37 @@ public final class BreakoutScene {
         paddle.shotTimer = Math.max(0f, paddle.shotTimer - h);
         paddle.dash *= Math.max(0f, 1f - h * 2.5f);
 
-        Ball track = threatBall();
-        if (track != null) drivePaddle(track, h);
-
+        if (restartAt > 0f) {
+            if (time >= restartAt) reset();
+            return;
+        }
         float speed = BASE_SPEED
                 * (time < speedBoostUntil || time < fastUntil ? 1.22f : 1f)
                 * (time < slowUntil ? .72f : 1f)
                 * slowFactor;
 
+        for (Ball b : balls) if (b.active) setSpeed(b, speed * b.speedScale);
+        Ball track = threatBall();
+        if (track != null) drivePaddle(track, h);
+
+        float top = paddleTop();
         for (Ball b : balls) {
             if (!b.active) continue;
-            setSpeed(b, speed * b.speedScale);
-            float top = paddleTop();
-            if (b.y > top - .12f && b.vy > 0f) {
-                float want = clamp((paddle.x - b.x) * 1.8f, -speed, speed);
-                b.vx += (want - b.vx) * Math.min(1f, h * 4f);
-                setSpeed(b, speed * b.speedScale);
-            }
+            float previousY = b.y;
             // 搓球侧旋作为额外横向速度，随飞行衰减；撞墙后反向并大幅减弱。
             b.x += (b.vx + b.spin) * h;
             b.y += b.vy * h;
             b.spin *= Math.max(0f, 1f - h * 2.2f);
-            if (b.x < BALL_R) { b.x = BALL_R; b.vx = Math.abs(b.vx); b.spin = Math.abs(b.spin) * .5f; }
-            if (b.x > 1f - BALL_R) { b.x = 1f - BALL_R; b.vx = -Math.abs(b.vx); b.spin = -Math.abs(b.spin) * .5f; }
+            if (b.x < BALL_R) bounceAtSide(b, 1f);
+            if (b.x > 1f - BALL_R) bounceAtSide(b, -1f);
             if (b.y < BALL_R) { b.y = BALL_R; b.vy = Math.abs(b.vy); }
             hitBricks(b);
-            hitPaddle(b, top);
-            // 球顶已低于挡板面且在下落：没被接住，判扑救。贴底是最后兜底
-            // （留白小于接触带时，旧条件在球穿过接触带前就失效）。
-            if (b.y + BALL_R >= aspect
-                    || (b.vy > 0f && b.y - BALL_R > top)) rescue(b);
+            hitPaddle(b, top, previousY);
+            if (b.vy > 0f && b.y - BALL_R > top) {
+                b.active = false;
+                if (activeBallCount() == 0) restartAt = time + RESTART_DELAY;
+                continue;
+            }
             for (int i = TRAIL - 1; i > 0; i--) {
                 b.trailX[i] = b.trailX[i - 1];
                 b.trailY[i] = b.trailY[i - 1];
@@ -313,7 +317,8 @@ public final class BreakoutScene {
             s.age += h;
             if (s.age > .42f) s.active = false;
         }
-        if (noBricksLeft()) {
+        int remaining = aliveBricks();
+        if (remaining == 0 && restartAt == 0f) {
             for (Ball b : balls) b.active = false;
             balls[0].active = true;
             balls[0].x = .5f; balls[0].y = aspect * .74f;
@@ -327,59 +332,98 @@ public final class BreakoutScene {
             }
             if (glyph == null) rebuild((formation + 1) % FORMATIONS);
             else {
-                readGlyph(GlyphPattern.nextRound(glyph));
+                readGlyph(GlyphPattern.nextRound(glyph, ++glyphRound));
                 placeGlyph();
             }
         }
     }
 
     /**
-     * 多球时选"最危险"的那个：优先到达挡板线时间最短的；
-     * 已经无法可及时也纳入，由 drivePaddle 的救球冲刺处理。供测试直接验证。
+     * 优先接最早能赶上的下降球。来不及接时，继续寻找下一颗可接的球。
      */
     public Ball threatBall() {
         Ball best = null;
-        float bestEta = Float.MAX_VALUE;
-        float top = paddleTop();
+        Ball fallback = null;
+        float bestEta = Float.POSITIVE_INFINITY;
+        float fallbackEta = Float.POSITIVE_INFINITY;
         for (Ball b : balls) {
-            if (!b.active) continue;
-            float eta = b.vy > 1e-5f ? (top - b.y) / b.vy : Float.MAX_VALUE;
-            // 用 <= ：球正在上升时 eta 也是 MAX_VALUE，仍必须被选中待命。
-            if (best == null || eta <= bestEta) { bestEta = eta; best = b; }
+            if (!b.active || b.y > paddleTop()) continue;
+            float eta = landingTime(b);
+            if (fallback == null || eta < fallbackEta) {
+                fallback = b;
+                fallbackEta = eta;
+            }
+            if (eta >= bestEta) continue;
+            float gap = Math.max(0f, Math.abs(predictLanding(b) - paddle.x) - paddle.width * .5f);
+            if (gap <= PADDLE_MAX_SPEED * eta + BALL_R) {
+                bestEta = eta;
+                best = b;
+            }
         }
-        return best;
+        return best != null ? best : fallback;
+    }
+
+    private float landingTime(Ball ball) {
+        return ball.vy > 1e-5f
+                ? Math.max(0f, (paddleTop() - BALL_R - ball.y) / ball.vy)
+                : Float.POSITIVE_INFINITY;
+    }
+
+    private int activeBallCount() {
+        int count = 0;
+        for (Ball b : balls) if (b.active) count++;
+        return count;
     }
 
     private void drivePaddle(Ball b, float h) {
         float top = paddleTop();
         float t = b.vy > 1e-5f ? (top - BALL_R - b.y) / b.vy : 0f;
-        // 侧旋会改变落点，预测时折算一半（spin 在飞行中指数衰减）。
-        float target = t > 0f ? predict(b.x + (b.vx + b.spin * .5f) * t) : b.x;
+        float target = t > 0f ? predictLanding(b) : b.x;
         float half = paddle.width * .5f;
 
-        if (t <= 0f) {
-            // 球正远离挡板：提前回砖区下方待命，而不是停在原地空等。
-            target = brickTargetX(b.x, b.y);
-        } else if (t > .35f && aliveBricks() > 0) {
-            // 安全区间的"垫球"：把落点往一侧偏一点，让普通回击也朝砖区走。
-            // 偏移量不超过半个挡板，临近时收回中心，保证不漏球。
-            float center = brickTargetX(b.x, b.y);
-            float dx = unfoldToward(b.x, center) - b.x;
-            float steer = clamp(dx * .35f, -half * .55f, half * .55f);
-            target = clamp(target - steer, half, 1f - half);
+        boolean lastBall = activeBallCount() == 1;
+        boolean falling = b.vy > 1e-5f;
+        if (!falling) {
+            // 球上升时先等在顶部反弹后可能落下的区域。
+            float flight = (b.y - BALL_R + top - 2f * BALL_R) / Math.max(.08f, -b.vy);
+            target = predictFlightX(b, flight);
+        } else if (lastBall && Math.abs(target - paddle.x) < half * .82f) {
+            // 想改变反弹方向，必须先移动挡板，使预测落点落在相应一侧。
+            float limit = shotLimit(chooseShot());
+            Brick brick = chooseBrick(target, top - BALL_R, limit * .82f);
+            if (brick != null) {
+                float angle = (float) Math.atan2(brick.x - target, top - BALL_R - brick.y);
+                float offset = clamp(angle / limit, -.82f, .82f);
+                target -= half * offset;
+            }
+        } else if (!lastBall) {
+            // 落点接近且到达时间相近时，尽量用同一块挡板覆盖两颗球。
+            float minCenter = target - half * .85f;
+            float maxCenter = target + half * .85f;
+            for (Ball other : balls) {
+                if (!other.active || other == b || other.y > top) continue;
+                float otherEta = landingTime(other);
+                if (Math.abs(otherEta - t) > .12f) continue;
+                float otherX = predictLanding(other);
+                float low = Math.max(minCenter, otherX - half * .85f);
+                float high = Math.min(maxCenter, otherX + half * .85f);
+                if (low <= high) {
+                    minCenter = low;
+                    maxCenter = high;
+                }
+            }
+            target = (minCenter + maxCenter) * .5f;
         }
         target = clamp(target, half, 1f - half);
 
         float gap = Math.abs(target - paddle.x);
-        // 救球：球将到底且挡板差得远，临时解除速度上限做扑救。
-        boolean urgent = t > 0f && t < .40f && gap > .11f;
+        float eta = landingTime(b);
+        boolean urgent = falling && eta < .38f && gap > half * .4f;
         if (urgent) paddle.dash = Math.min(1f, paddle.dash + h * 6f);
-        // 球垂直飞行时 vx≈0，挡板仍需有独立巡航能力，不能被球的横向速度锁死。
-        float maxSpeed = urgent ? Math.max(.95f, Math.abs(b.vx) * 2.8f + .90f)
-                : Math.max(.55f, Math.abs(b.vx) * 1.35f + .12f);
-        float stiffness = urgent ? 42f : 18f;
-        float damping = urgent ? 10f : 8f;
-        float accel = (target - paddle.x) * stiffness - paddle.v * damping;
+        float maxSpeed = falling ? PADDLE_MAX_SPEED : 1.25f;
+        float settleTime = clamp(eta * .40f, .055f, .22f);
+        float desiredVelocity = clamp((target - paddle.x) / settleTime, -maxSpeed, maxSpeed);
+        float accel = clamp((desiredVelocity - paddle.v) * 22f, -18f, 18f);
         paddle.v = clamp(paddle.v + accel * h, -maxSpeed, maxSpeed);
         paddle.x = clamp(paddle.x + paddle.v * h, half, 1f - half);
     }
@@ -395,15 +439,21 @@ public final class BreakoutScene {
         float top = paddleTop();
         if (b.vy <= 1e-5f) return b.x;
         float t = (top - BALL_R - b.y) / b.vy;
-        return t <= 0f ? b.x : predict(b.x + b.vx * t);
+        return t <= 0f ? b.x : predictFlightX(b, t);
     }
 
-    private void hitPaddle(Ball b, float top) {
-        if (b.vy <= 0f || b.y + BALL_R < top || b.y - BALL_R > top + .02f) return;
+    private float predictFlightX(Ball b, float t) {
+        float drift = b.spin * (1f - (float) Math.exp(-2.2f * t)) / 2.2f;
+        float span = 1f - 2f * BALL_R;
+        return BALL_R + span * predict((b.x + b.vx * t + drift - BALL_R) / span);
+    }
+
+    private void hitPaddle(Ball b, float top, float previousY) {
+        if (b.vy <= 0f || b.y + BALL_R < top || previousY > top) return;
         float half = paddle.width * .5f;
         if (Math.abs(b.x - paddle.x) > half + BALL_R) return;
         float offset = clamp((b.x - paddle.x) / half, -1f, 1f);
-        applyShot(b, chooseShot(b), offset);
+        applyShot(b, chooseShot(), offset);
         b.y = top - BALL_R;
     }
 
@@ -411,17 +461,16 @@ public final class BreakoutScene {
      * 回击类型由音乐决定：低频主导偏削球，高频或频谱质心高偏搓球；
      * 挡板正处于扑救冲刺状态时强制为救球。
      */
-    private int chooseShot(Ball b) {
+    private int chooseShot() {
         if (paddle.dash > .45f) return SHOT_SAVE;
         float bias = lastBass - lastTreble;
         if (bias > .06f && lastConfidence > .25f) return SHOT_CHOP;
-        // 残局：球和剩余砖块分居两侧时，用削球把球主动送回砖区。
-        if (aliveBricks() <= 8) {
-            float targetX = brickTargetX(b.x, b.y);
-            if (Math.abs(unfoldToward(b.x, targetX) - b.x) > .25f) return SHOT_CHOP;
-        }
         if (-bias > .08f || lastCentroid > .58f) return SHOT_SPIN;
         return SHOT_DRIVE;
+    }
+
+    private static float shotLimit(int shot) {
+        return shot == SHOT_SAVE ? 1.10f : shot == SHOT_CHOP ? .95f : 1.05f;
     }
 
     private int aliveBricks() {
@@ -432,11 +481,6 @@ public final class BreakoutScene {
 
     /** 横向密度仅提供清场加分，瞄准点始终取剩余砖的实际坐标。 */
     private final int[] columnDensity = new int[COLS];
-
-    private float brickTargetX(float fromX, float fromY) {
-        Brick target = chooseBrick(fromX, fromY, 1.10f);
-        return target == null ? .5f : target.x;
-    }
 
     Brick chooseBrick(float fromX, float fromY, float angleLimit) {
         java.util.Arrays.fill(columnDensity, 0);
@@ -495,12 +539,6 @@ public final class BreakoutScene {
         }
     }
 
-    /** x 域 [0,1] 侧墙反射周期为 2，取离fromX最近的镜像作为瞄准点。 */
-    private static float unfoldToward(float fromX, float targetX) {
-        float k = Math.round((fromX - targetX) / 2f);
-        return targetX + 2f * k;
-    }
-
     private void applyShot(Ball b, int shot, float offset) {
         paddle.shotType = shot;
         paddle.shotTimer = .65f;
@@ -513,52 +551,16 @@ public final class BreakoutScene {
         if (shot == SHOT_CHOP) b.speedScale = Math.max(.66f, b.speedScale * .76f);
         else if (shot == SHOT_SAVE) b.speedScale = Math.min(1.38f, b.speedScale * 1.14f);
 
-        float limit = shot == SHOT_SAVE ? 1.10f : shot == SHOT_CHOP ? .95f : 1.05f;
-        Brick target = chooseBrick(b.x, paddleTop() - BALL_R, limit);
-        float aimDx = target == null ? 0f : target.x - b.x;
-        // 侧旋朝目标方向，计算发射角时扣掉一部分侧旋造成的横向位移。
-        b.spin = 0f;
-        if (shot == SHOT_SPIN) {
-            b.spin = Math.copySign(Math.min(.14f, Math.abs(aimDx) * .45f), aimDx);
-        } else if (shot == SHOT_SAVE) {
-            b.spin = Math.signum(aimDx) * Math.abs(offset) * .08f;
-        }
-        float angle = offset * limit;
-        if (target != null) {
-            float rise = paddleTop() - BALL_R - target.y;
-            float flightTime = (float) Math.hypot(aimDx, rise) / sp;
-            float drift = b.spin * (1f - (float) Math.exp(-2.2f * flightTime)) / 2.2f;
-            angle = clamp((float) Math.atan2(aimDx - drift, rise), -limit, limit);
-        } else if (Math.abs(angle) < .18f) {
-            angle = Math.copySign(.18f, angle);
-        }
+        float angle = offset * shotLimit(shot);
+        b.spin = shot == SHOT_SPIN ? offset * .14f : 0f;
         b.vx = sp * (float) Math.sin(angle);
         b.vy = -sp * (float) Math.cos(angle);
     }
 
-    private void rescue(Ball b) {
-        float half = paddle.width * .5f;
-        float offset = clamp((b.x - paddle.x) / half, -1f, 1f);
-        paddle.x = clamp(b.x, half, 1f - half);
-        paddle.v = 0f;
-        applyShot(b, SHOT_SAVE, offset);
-        b.y = paddleTop() - BALL_R;
-        rescueFlash = 1f;
-        // 救球释放震荡波，清掉落点周围一片砖块，避免反复救同一区域。
-        shockwave(b.x, b.y, .16f);
-    }
-
-    /** 救球反击：清除落点上方一条柱状区域的砖块，波及宽度由 radius 给出。 */
-    private void shockwave(float cx, float cy, float radius) {
-        shockwaveFlash = 1f;
-        for (Brick brick : bricks) {
-            if (!brick.alive || ghostBricks()) continue;
-            if (Math.abs(brick.x - cx) < radius) {
-                brick.alive = false;
-                spawnShock(brick.x, brick.y, 1.3f);
-            }
-        }
-        spawnShock(cx, cy, 2.2f);
+    private void bounceAtSide(Ball b, float inward) {
+        b.x = inward > 0f ? BALL_R : 1f - BALL_R;
+        b.vx = inward * Math.abs(b.vx);
+        b.spin = inward * Math.abs(b.spin) * .5f;
     }
 
     private void setSpeed(Ball b, float speed) {
@@ -587,19 +589,17 @@ public final class BreakoutScene {
     private void destroyBrick(Ball b, Brick brick, boolean pierce, float dx, float dy) {
         brick.alive = false;
         if (!pierce) {
-            if (Math.abs(dx) > Math.abs(dy)) b.vx = -b.vx;
-            else b.vy = -b.vy;
-            if (glyph != null) {
-                long variation = glyph.seed + 31L * brick.col + 17L * brick.row + rebounds++;
-                float angle = (float) Math.toRadians((2 + (variation >>> 1) % 3)
-                        * ((variation & 1L) == 0 ? 1 : -1));
-                float sin = (float) Math.sin(angle), cos = (float) Math.cos(angle);
-                float vx = b.vx * cos - b.vy * sin;
-                float vy = b.vx * sin + b.vy * cos;
-                if (Math.abs(dx) > Math.abs(dy) ? vx * b.vx > 0f : vy * b.vy > 0f) {
-                    b.vx = vx;
-                    b.vy = vy;
+            // 球与砖角接触时按接触法线反射，平面接触则只翻转法线分量。
+            float lengthSquared = dx * dx + dy * dy;
+            if (lengthSquared > 1e-10f) {
+                float approach = b.vx * dx + b.vy * dy;
+                if (approach < 0f) {
+                    float impulse = 2f * approach / lengthSquared;
+                    b.vx -= impulse * dx;
+                    b.vy -= impulse * dy;
                 }
+            } else {
+                b.vy = -b.vy;
             }
         }
         applyItem(brick.type);
@@ -643,11 +643,6 @@ public final class BreakoutScene {
         Shock s = shocks[shockCursor];
         shockCursor = (shockCursor + 1) % MAX_SHOCKS;
         s.active = true; s.x = x; s.y = y; s.age = 0f; s.scale = scale;
-    }
-
-    private boolean noBricksLeft() {
-        for (Brick b : bricks) if (b.alive) return false;
-        return true;
     }
 
     private float paddleTop() { return aspect - PADDLE_MARGIN; }

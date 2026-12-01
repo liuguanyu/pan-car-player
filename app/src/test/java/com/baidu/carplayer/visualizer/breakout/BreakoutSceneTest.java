@@ -46,8 +46,7 @@ public class BreakoutSceneTest {
 
         b.vx = 1.6f;
         float u = .2f + 1.6f * t;
-        float expected = u - 2f * (float) Math.floor(u / 2f);
-        expected = expected <= 1f ? expected : 2f - expected;
+        float expected = 2f * (1f - BreakoutScene.BALL_R) - u;
         assertEquals(expected, scene.predictLanding(b), 1e-4f);
     }
 
@@ -105,54 +104,34 @@ public class BreakoutSceneTest {
         assertTrue("spin should decay: " + b.spin, b.spin < .1f);
     }
 
-    @Test public void bottomEscapeTriggersSaveShot() {
+    @Test public void losingLastBallEndsRoundBeforeRestarting() {
         BreakoutScene scene = new BreakoutScene();
-        scene.setAspect(.6f);
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.x = .2f; b.y = scene.aspect() - BreakoutScene.BALL_R * .5f;
-        b.vx = 0f; b.vy = .3f;
-        scene.update(1f / 60f, new BreakoutScene.Audio());
-        assertEquals(BreakoutScene.SHOT_SAVE, scene.paddle().shotType);
-        assertTrue(scene.rescueFlash() > .5f);
-        assertTrue(b.vy < 0f);
-        assertTrue(b.y <= scene.aspect() - BreakoutScene.BALL_R + 1e-4f);
+        BreakoutScene.Ball ball = scene.balls()[0];
+        ball.x = .2f;
+        ball.y = scene.aspect() - BreakoutScene.BALL_R;
+        ball.vx = 0f;
+        ball.vy = .3f;
+        BreakoutScene.Audio audio = new BreakoutScene.Audio();
+        scene.update(BreakoutScene.STEP, audio);
+        assertFalse(ball.active);
+        for (int i = 0; i < 60; i++) scene.update(BreakoutScene.STEP, audio);
+        assertFalse(ball.active);
+        for (int i = 0; i < 100; i++) scene.update(BreakoutScene.STEP, audio);
+        assertTrue(ball.active);
     }
 
-    @Test public void spinShotAimsBackToBricksWhenBallOnOppositeSide() {
-        // 先预热 EMA，让频谱质心升到触发搓球的阈值。
-        BreakoutScene scene = tuned(.05f, .95f, .85f, .9f);
-        // 截图局势：砖块全在左侧，球在右侧接近挡板，高频音频应触发搓球。
-        for (BreakoutScene.Brick brick : scene.bricks()) brick.alive = brick.col <= 2;
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.active = true;
-        b.x = .82f;
-        b.y = scene.aspect() - BreakoutScene.PADDLE_MARGIN - BreakoutScene.BALL_R * .4f;
-        b.vx = 0f; b.vy = .3f;
-        scene.paddle().x = .82f;
-
-        BreakoutScene.Audio a = tunedAudio(.05f, .95f, .85f, .9f);
-        scene.update(1f / 60f, a);
-        assertEquals(BreakoutScene.SHOT_SPIN, scene.paddle().shotType);
-        assertTrue("spin shot should send ball left toward bricks: " + b.vx, b.vx < 0f);
-        assertTrue("spin should curve left too: " + b.spin, b.spin < 0f);
-    }
-
-    @Test public void aimPrefersItemBricksOverPlainBricks() {
-        BreakoutScene scene = tuned(.05f, .95f, .85f, .9f);
-        // 左右砖数相同，但左侧是道具砖（威力更大）。
-        for (BreakoutScene.Brick brick : scene.bricks()) {
-            brick.alive = brick.col <= 2 || brick.col >= 7;
-            brick.type = brick.col <= 2 ? BreakoutScene.ITEM_FAST : BreakoutScene.ITEM_NONE;
+    @Test public void paddleContactOffsetSetsBounceDirection() {
+        for (float offset : new float[]{-.6f, 0f, .6f}) {
+            BreakoutScene scene = new BreakoutScene();
+            BreakoutScene.Ball ball = placeAtPaddle(scene, offset);
+            scene.update(BreakoutScene.STEP, new BreakoutScene.Audio());
+            assertTrue(ball.vy < 0f);
+            if (offset == 0f) {
+                assertTrue(Math.abs(ball.vx) < .02f);
+            } else {
+                assertEquals(Math.signum(offset), Math.signum(ball.vx), 0f);
+            }
         }
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.active = true;
-        b.x = .55f;
-        b.y = scene.aspect() - BreakoutScene.PADDLE_MARGIN - BreakoutScene.BALL_R * .4f;
-        b.vx = 0f; b.vy = .3f;
-        scene.paddle().x = .55f;
-        scene.update(1f / 60f, tunedAudio(.05f, .95f, .85f, .9f));
-        assertEquals(BreakoutScene.SHOT_SPIN, scene.paddle().shotType);
-        assertTrue("should aim at item bricks: " + b.vx, b.vx < 0f);
     }
 
     @Test public void prioritizesMultiballUntilBallPoolIsFullAndFavorsReachInEndgame() {
@@ -176,38 +155,22 @@ public class BreakoutSceneTest {
         assertEquals(bricks[1], scene.chooseBrick(.4f, .55f, 1.05f));
     }
 
-    @Test public void aimPrefersDenserSide() {
-        BreakoutScene scene = tuned(.05f, .95f, .85f, .9f);
-        // 左侧 4 列普通砖，右侧 2 列普通砖。
-        for (BreakoutScene.Brick brick : scene.bricks()) {
-            brick.alive = brick.col <= 3 || brick.col >= 8;
-            brick.type = BreakoutScene.ITEM_NONE;
-        }
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.active = true;
-        b.x = .55f;
-        b.y = scene.aspect() - BreakoutScene.PADDLE_MARGIN - BreakoutScene.BALL_R * .4f;
-        b.vx = 0f; b.vy = .3f;
-        scene.paddle().x = .55f;
-        scene.update(1f / 60f, tunedAudio(.05f, .95f, .85f, .9f));
-        assertEquals(BreakoutScene.SHOT_SPIN, scene.paddle().shotType);
-        assertTrue("should aim at denser side: " + b.vx, b.vx < 0f);
-    }
-
-    @Test public void saveShotAimsTowardBricksWithoutWideningPaddle() {
+    @Test public void missingOneBallDoesNotEndMultiballOrBreakBricks() {
         BreakoutScene scene = new BreakoutScene();
-        scene.setAspect(.6f);
-        // 残局：只剩最左一列砖，球在右侧底部即将漏掉。
-        for (BreakoutScene.Brick brick : scene.bricks()) brick.alive = brick.col == 0;
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.x = .8f; b.y = scene.aspect() - BreakoutScene.BALL_R * .05f;
-        b.vx = 0f; b.vy = .3f;
-        scene.paddle().x = .8f;
-        scene.update(1f / 60f, new BreakoutScene.Audio());
-        assertEquals(BreakoutScene.SHOT_SAVE, scene.paddle().shotType);
-        assertTrue("save should aim left toward bricks: " + b.vx, b.vx < 0f);
-        assertFalse(scene.wideActive());
-        assertEquals(.16f, scene.paddle().width, 1e-5f);
+        BreakoutScene.Ball ball = scene.balls()[0];
+        ball.x = .8f;
+        ball.y = scene.aspect() - BreakoutScene.BALL_R;
+        ball.vy = .3f;
+        BreakoutScene.Ball other = scene.balls()[1];
+        other.active = true;
+        other.x = .5f;
+        other.y = .4f;
+        other.vy = -.3f;
+        int before = aliveBricks(scene);
+        scene.update(BreakoutScene.STEP, new BreakoutScene.Audio());
+        assertFalse(ball.active);
+        assertTrue(other.active);
+        assertEquals(before, aliveBricks(scene));
     }
 
     private static BreakoutScene tuned(float bass, float treble,
@@ -270,19 +233,6 @@ public class BreakoutSceneTest {
         assertTrue(scene.chaining());
     }
 
-    @Test public void saveShotClearsColumnOfBricks() {
-        BreakoutScene scene = new BreakoutScene();
-        scene.setAspect(.6f);
-        int before = aliveBricks(scene);
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.x = .2f; b.y = scene.aspect() - BreakoutScene.BALL_R * .5f;
-        b.vx = 0f; b.vy = .3f;
-        scene.update(1f / 60f, new BreakoutScene.Audio());
-        assertTrue("save should clear bricks: " + aliveBricks(scene),
-                aliveBricks(scene) < before);
-        assertTrue(scene.shockwaveFlash() > .5f);
-    }
-
     @Test public void lowLevelMidrangeLightsGlyphBricks() {
         BreakoutScene scene = new BreakoutScene();
         scene.setGlyph(GlyphPattern.generate(2L, 92, GlyphFont.indexOf('A'), 7));
@@ -297,6 +247,39 @@ public class BreakoutSceneTest {
         audio.volume = audio.mid = 0f;
         for (int i = 0; i < 90; i++) scene.update(1f / 60f, audio);
         assertTrue(scene.ghostBricks());
+    }
+
+    @Test public void trebleAloneMakesGlyphBricksCollidable() {
+        BreakoutScene scene = new BreakoutScene();
+        scene.setGlyph(GlyphPattern.generate(2L, 92, GlyphFont.indexOf('A'), 7));
+        BreakoutScene.Audio audio = new BreakoutScene.Audio();
+        audio.treble = .05f;
+        for (int i = 0; i < 60; i++) scene.update(1f / 60f, audio);
+        assertTrue(!scene.ghostBricks());
+    }
+
+    @Test public void lastBrickClearsThroughPaddleContact() {
+        BreakoutScene scene = new BreakoutScene();
+        scene.setAspect(.27f);
+        for (BreakoutScene.Brick brick : scene.bricks()) brick.alive = false;
+        BreakoutScene.Brick brick = scene.bricks()[0];
+        brick.alive = true;
+        brick.x = .32f;
+        brick.y = .06f;
+        brick.type = BreakoutScene.ITEM_NONE;
+        BreakoutScene.Ball ball = scene.balls()[0];
+        ball.x = .49f;
+        ball.y = .06f;
+        ball.vx = 0f;
+        ball.vy = .3f;
+        for (int i = 0; i < 35; i++) {
+            scene.update(BreakoutScene.STEP, new BreakoutScene.Audio());
+            assertEquals("paddle cannot pull an airborne ball", 0f, ball.vx, 1e-6f);
+        }
+        for (int i = 0; i < 1200 && brick.alive && aliveBricks(scene) == 1; i++) {
+            scene.update(BreakoutScene.STEP, new BreakoutScene.Audio());
+        }
+        assertTrue("last brick should break and advance to the next board", aliveBricks(scene) > 1);
     }
 
     @Test public void clearingGlyphChangesTheNextBoardInARepeatableOrder() {
@@ -330,26 +313,6 @@ public class BreakoutSceneTest {
         return cells;
     }
 
-    @Test public void chopAimsBallTowardRemainingBricks() {
-        BreakoutScene scene = new BreakoutScene();
-        scene.setAspect(.6f);
-        // 残局：只剩最左侧一列砖，球在右侧。
-        for (BreakoutScene.Brick brick : scene.bricks()) brick.alive = brick.alive && brick.col == 0;
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.active = true;
-        scene.paddle().x = .8f;
-        b.x = .8f;
-        b.y = scene.aspect() - BreakoutScene.PADDLE_MARGIN - BreakoutScene.BALL_R * .4f;
-        b.vx = 0f; b.vy = .3f;
-
-        // 音频偏高频，排除音乐削球分支，只验证残局瞄准。
-        BreakoutScene.Audio a = tunedAudio(.1f, .9f, .2f, .9f);
-        a.bass = .1f; a.treble = .9f;
-        scene.update(1f / 60f, a);
-        assertEquals(BreakoutScene.SHOT_CHOP, scene.paddle().shotType);
-        assertTrue("chop should aim left toward bricks: " + b.vx, b.vx < 0f);
-    }
-
     @Test public void threatBallPrefersSoonestArrival() {
         BreakoutScene scene = new BreakoutScene();
         scene.setAspect(.6f);
@@ -365,20 +328,23 @@ public class BreakoutSceneTest {
         assertTrue(scene.threatBall() == far);
     }
 
-    @Test public void paddleRepositionsTowardBricksWhileBallRises() {
+    @Test public void paddleCatchesTwoCloseLandingsTogether() {
         BreakoutScene scene = new BreakoutScene();
-        scene.setAspect(.6f);
-        // 只留左侧砖，球在右侧且正在上升。
-        for (BreakoutScene.Brick brick : scene.bricks()) brick.alive = brick.col == 0;
-        BreakoutScene.Ball b = scene.balls()[0];
-        b.x = .85f; b.y = scene.aspect() - .10f;
-        b.vx = 0f; b.vy = -.3f;
-        scene.paddle().x = .85f;
-        BreakoutScene.Audio a = new BreakoutScene.Audio();
-        a.beatConfidence = 0f;
-        for (int i = 0; i < 30; i++) scene.update(1f / 60f, a);
-        assertTrue("paddle should drift toward bricks: " + scene.paddle().x,
-                scene.paddle().x < .84f);
+        float top = scene.aspect() - BreakoutScene.PADDLE_MARGIN;
+        for (int i = 0; i < 2; i++) {
+            BreakoutScene.Ball ball = scene.balls()[i];
+            ball.active = true;
+            ball.x = .46f + .12f * i;
+            ball.y = top - .09f;
+            ball.vx = 0f;
+            ball.vy = .3f;
+        }
+        BreakoutScene.Audio audio = new BreakoutScene.Audio();
+        for (int i = 0; i < 30; i++) scene.update(BreakoutScene.STEP, audio);
+        for (int i = 0; i < 2; i++) {
+            assertTrue(scene.balls()[i].active);
+            assertTrue(scene.balls()[i].vy < 0f);
+        }
     }
 
     @Test public void smartSteeringNeverDropsBall() {

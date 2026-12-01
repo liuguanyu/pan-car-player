@@ -71,18 +71,25 @@ public final class GlyphPattern {
         return fit(seed, TEMPLATE_S, single);
     }
 
-    /** Change the last glyph while keeping the other track-derived characters. */
-    static Spec nextRound(Spec current) {
-        int last = current.count - 1;
-        int oldKey = current.keys[last];
-        int otherBricks = current.brickCount - GlyphFont.litCount57(oldKey);
-        for (int offset = 1; offset < GlyphFont.SIZE; offset++) {
-            int nextKey = (oldKey + offset) % GlyphFont.SIZE;
-            int brickCount = otherBricks + GlyphFont.litCount57(nextKey);
-            if (brickCount > MAX_BRICKS) continue;
-            int[] keys = current.keys.clone();
-            keys[last] = nextKey;
-            return new Spec(keys, current.template, current.seed, brickCount);
+    /** 每次清屏重新抽取整组字形，曲目和轮次相同则可重现。 */
+    static Spec nextRound(Spec current, long round) {
+        java.util.Random random = new java.util.Random(current.seed ^ (round * 0x9E3779B97F4A7C15L));
+        int[] keys = new int[current.count];
+        for (int attempt = 0; attempt < 32; attempt++) {
+            for (int i = 0; i < keys.length; i++) keys[i] = random.nextInt(GlyphFont.SIZE);
+            if (java.util.Arrays.equals(keys, current.keys)) continue;
+            Spec candidate = fit(current.seed, current.template, keys);
+            if (candidate != null) return candidate;
+        }
+        // 极端情况下优先保持原模板，从随机起点找能容纳的替换字形。
+        System.arraycopy(current.keys, 0, keys, 0, keys.length);
+        int slot = random.nextInt(keys.length);
+        int start = random.nextInt(GlyphFont.SIZE);
+        for (int i = 0; i < GlyphFont.SIZE; i++) {
+            keys[slot] = (start + i) % GlyphFont.SIZE;
+            if (keys[slot] == current.keys[slot]) continue;
+            Spec candidate = fit(current.seed, current.template, keys);
+            if (candidate != null) return candidate;
         }
         return current;
     }

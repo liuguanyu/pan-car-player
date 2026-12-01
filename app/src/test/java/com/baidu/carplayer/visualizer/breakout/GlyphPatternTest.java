@@ -26,6 +26,20 @@ public class GlyphPatternTest {
         }
     }
 
+    @Test public void clearingCanChangeCharactersBeforeTheLastSlot() {
+        GlyphPattern.Spec current = GlyphPattern.generate(2L, 92, GlyphFont.indexOf('A'), 7);
+        boolean changedEarlierSlot = false;
+        for (long round = 1; round <= 32; round++) {
+            GlyphPattern.Spec next = GlyphPattern.nextRound(current, round);
+            assertEquals(current.template, next.template);
+            assertTrue(next.brickCount <= GlyphPattern.MAX_BRICKS);
+            changedEarlierSlot |= current.charKey(0) != next.charKey(0)
+                    || current.charKey(1) != next.charKey(1);
+            current = next;
+        }
+        assertTrue(changedEarlierSlot);
+    }
+
     @Test public void knownTempoAndKeyFillTheThreeCharacterTemplate() {
         GlyphPattern.Spec pattern = GlyphPattern.generate(2L, 92, GlyphFont.indexOf('A'), 7);
         assertEquals(GlyphPattern.TEMPLATE_T, pattern.template);

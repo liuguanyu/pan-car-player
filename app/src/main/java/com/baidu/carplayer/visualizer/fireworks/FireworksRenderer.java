@@ -128,14 +128,17 @@ public final class FireworksRenderer implements GLSurfaceView.Renderer {
         int width = columns * rows;
         ByteBuffer pixels = ByteBuffer.allocateDirect(width * scene.count() * 4);
         for (int i = 0; i < scene.count(); i++) {
-            float seed = scene.buildings()[i].seed;
+            FireworksScene.Building building = scene.buildings()[i];
+            float seed = building.seed;
+            // 近处窗户更密，远处留出更多暗窗以保留天际线的纵深。
+            float litThreshold = .44f - .03f * building.layer;
             for (int y = 0; y < rows; y++) {
                 for (int x = 0; x < columns; x++) {
                     float occupancy = windowHash(x + seed * 91.7f, y + seed * 13.3f);
                     float tint = windowHash(x * 1.7f + seed, y * 1.7f + seed);
                     pixels.put((byte) Math.round(occupancy * 255f));
                     pixels.put((byte) Math.round(tint * 255f));
-                    pixels.put((byte) (occupancy >= .58f ? 255 : 0));
+                    pixels.put((byte) (occupancy >= litThreshold ? 255 : 0));
                     pixels.put((byte) 255);
                 }
             }

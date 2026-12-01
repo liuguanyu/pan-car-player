@@ -70,11 +70,11 @@ void main(){
                            windowData.g);
     float meter = smoothstep(t - .08, t + .08, vInfo.z);
     // 频谱只调节开灯窗格。保持墙面为稳定的深色剪影。
-    vec3 windows = windowColor * lit * brightness * flicker * (.40 + .60 * meter);
+    vec3 windows = windowColor * lit * brightness * flicker * mix(.50, 1.0, meter);
 
     if (uFlip > .5) {
         // 倒影：压暗、被水面拉丝、越远离地平线越淡
-        float fade = exp(-depth * 6.0) * (.26 + .13 * wave);
+        float fade = exp(-depth * 6.0) * (.29 + .13 * wave);
         o = vec4(windows, fade);
     } else {
         o = vec4(body + windows, 1.0);
