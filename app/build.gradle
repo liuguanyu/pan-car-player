@@ -28,7 +28,7 @@ android {
         applicationId "com.baidu.carplayer"
         minSdk 28
         targetSdk 33
-        versionCode 15
+        versionCode 16
         versionName "1.5.4"
         buildConfigField "String", "UPDATE_BASE_URL", groovy.json.JsonOutput.toJson(updateBaseUrl)
         
