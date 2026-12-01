@@ -24,27 +24,44 @@ import java.util.Map;
  *    会解析同一 fsId，若这里先把它取消，等于白跑一次请求再加一次请求。
  *    在途结果落地进仓库缓存，对后续播放只有好处。
  *
+ * 3. 拿到可播放地址后交给可选的 {@link AudioPrefetcher}，在后台把整首音频拉进本地
+ *    缓存。是否真正下载由实现方决定（例如仅 WiFi）；默认无操作，不影响既有测试。
+ *
  * 线程约定：{@link #setEnabled(boolean)} 与队列变更回调都必须在主线程调用
  * （Service 的 ExoPlayer 监听器与 PlaybackQueue 变更都在主线程）。
  * 仓库回调可能来自后台线程，这里只做幂等的"完成"标记，无共享状态竞争。
  */
 public final class NextUpPreloader {
+    /** 地址解析成功后，把音频内容预取进本地缓存的边界。 */
+    public interface AudioPrefetcher {
+        void prefetch(long fsId, String url);
+    }
+
+    private static final AudioPrefetcher NOOP_PREFETCHER = (fsId, url) -> { };
+
     /** 在途预取：句柄可能晚于回调赋值（仓库可能同步回调缓存命中）。 */
     private static final class Pending {
         @Nullable
-        DownloadUrlRepository.Cancellable handle;
+        DownloadUrlRepository.Cancellable urlHandle;
     }
 
     private final PlaybackQueue queue;
     private final DownloadUrlRepository urlRepository;
+    private final AudioPrefetcher audioPrefetcher;
 
     private final PlaybackQueue.ChangeListener changeListener = this::onQueueChanged;
     private boolean enabled = false;
     private final Map<Long, Pending> inFlight = new HashMap<>();
 
     public NextUpPreloader(PlaybackQueue queue, DownloadUrlRepository urlRepository) {
+        this(queue, urlRepository, NOOP_PREFETCHER);
+    }
+
+    public NextUpPreloader(PlaybackQueue queue, DownloadUrlRepository urlRepository,
+                           AudioPrefetcher audioPrefetcher) {
         this.queue = queue;
         this.urlRepository = urlRepository;
+        this.audioPrefetcher = audioPrefetcher;
         queue.addChangeListener(changeListener);
     }
 
@@ -98,10 +115,12 @@ public final class NextUpPreloader {
             inFlight.put(fsId, pending);
         }
         DownloadUrlRepository.Cancellable handle = urlRepository.resolvePrefetch(
-                fsId, new DownloadUrlRepository.Callback() {
+                fsId, new                 DownloadUrlRepository.Callback() {
                     @Override
                     public void onSuccess(String playableUrl) {
-                        // 静默成功：结果已进入仓库缓存，切歌时直接使用
+                        // 地址已进入 URL 缓存；同时后台拉音频内容，断网后也能直接播。
+                        // 下载的暂停/取消由 AudioCache 统一负责，不受本类同步回调时序影响。
+                        audioPrefetcher.prefetch(fsId, playableUrl);
                         markDone(fsId, pending);
                     }
 
@@ -111,7 +130,7 @@ public final class NextUpPreloader {
                         markDone(fsId, pending);
                     }
                 });
-        pending.handle = handle;
+        pending.urlHandle = handle;
     }
 
     private void markDone(long fsId, Pending pending) {
@@ -129,9 +148,9 @@ public final class NextUpPreloader {
             inFlight.clear();
         }
         for (Pending pending : snapshot.values()) {
-            DownloadUrlRepository.Cancellable handle = pending.handle;
-            if (handle != null) {
-                handle.cancel(); // 对已完成的请求是空操作
+            DownloadUrlRepository.Cancellable urlHandle = pending.urlHandle;
+            if (urlHandle != null) {
+                urlHandle.cancel(); // 对已完成的请求是空操作
             }
         }
     }

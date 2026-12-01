@@ -9,8 +9,11 @@ import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
 /**
  * ExoPlayer 引擎的构建与诊断。音频焦点由 Service 手动管理，因此关闭播放器自带的焦点处理。
@@ -25,6 +28,15 @@ public final class PlayerEngine {
     /** 创建配置好的播放器：解码器回退、扩展渲染器、音乐用途属性、手动焦点。 */
     @OptIn(markerClass = UnstableApi.class)
     public static ExoPlayer create(Context context) {
+        return create(context, new DefaultDataSource.Factory(context));
+    }
+
+    /**
+     * 使用指定上游数据源创建播放器。Service 传入音频缓存的 DataSource.Factory，
+     * 让所有网络音频边播边落盘；缓存 key 由 MediaItem.customCacheKey 指定。
+     */
+    @OptIn(markerClass = UnstableApi.class)
+    public static ExoPlayer create(Context context, DataSource.Factory dataSourceFactory) {
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
@@ -32,8 +44,11 @@ public final class PlayerEngine {
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(context)
+                .setDataSourceFactory(dataSourceFactory);
         ExoPlayer player = new ExoPlayer.Builder(context)
                 .setRenderersFactory(renderersFactory)
+                .setMediaSourceFactory(mediaSourceFactory)
                 .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
                 .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
                 .setAudioAttributes(audioAttributes, false)

@@ -3,6 +3,8 @@ package com.baidu.carplayer.service;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -14,6 +16,7 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.baidu.carplayer.auth.BaiduAuthService;
+import com.baidu.carplayer.cache.AudioCache;
 import com.baidu.carplayer.network.BaiduPanService;
 import com.baidu.carplayer.network.RetrofitClient;
 import com.baidu.carplayer.playback.AudioFormat;
@@ -95,6 +98,8 @@ public class AudioPlayerService extends Service {
     private boolean loadTimingPending = false;
     /** 下一首 URL 预取：订阅队列变更与出声事件，见 NextUpPreloader。 */
     private com.baidu.carplayer.playback.NextUpPreloader nextUpPreloader;
+    /** 音频文件缓存：边播边落盘，断网时用完整缓存直接播放。 */
+    private AudioCache audioCache;
     // 最近一次加载/解码失败；之后的 PLAY 需要重新获取下载地址，而不是恢复旧媒体项。
     private boolean loadFailed = false;
     /** 已自动重试次数与本轮待执行的重试时刻（elapsedRealtime）；0 表示没有排队的重试。 */
@@ -154,6 +159,7 @@ public class AudioPlayerService extends Service {
         @Override
         public void run() {
             if (!destroyed && isPlaying()) {
+                audioCache.resumePrefetch();
                 nextUpPreloader.setEnabled(true);
             }
         }
@@ -163,6 +169,7 @@ public class AudioPlayerService extends Service {
     private void schedulePrefetch(boolean playing) {
         commandHandler.removeCallbacks(prefetchArmRunnable);
         if (destroyed || !playing) {
+            audioCache.suspendPrefetch();
             nextUpPreloader.setEnabled(false);
             return;
         }
@@ -172,6 +179,7 @@ public class AudioPlayerService extends Service {
     /** 进入缓冲/切歌时立即停掉预取：把带宽与接口配额全部让给正在加载的这首。 */
     private void suspendPrefetchForLoading() {
         commandHandler.removeCallbacks(prefetchArmRunnable);
+        audioCache.suspendPrefetch();
         nextUpPreloader.setEnabled(false);
     }
 
@@ -211,13 +219,15 @@ public class AudioPlayerService extends Service {
         super.onCreate();
         destroyed = false;
         authService = BaiduAuthService.getInstance(this);
+        // 后台整首预取只在 WiFi/以太网进行；车机常见有线网口，不能只看 WiFi。
+        audioCache = new AudioCache(this, this::isUnmeteredNetwork);
         if (downloadUrlRepository == null) {
             downloadUrlRepository = new BaiduDownloadUrlRepository(
                     RetrofitClient.getPanApiInstance().create(BaiduPanService.class), authService);
         }
         persistence = PlaybackPersistence.from(this);
         nextUpPreloader = new com.baidu.carplayer.playback.NextUpPreloader(
-                queue, downloadUrlRepository);
+                queue, downloadUrlRepository, (fsId, url) -> audioCache.prefetch(fsId, url));
         initializePlayer();
         notifier = new PlaybackNotifier(this);
         notifier.createChannel();
@@ -226,12 +236,23 @@ public class AudioPlayerService extends Service {
         restorePlaybackState(); // 恢复播放状态
     }
     
+    /** WiFi 或以太网视为不按流量计费，允许后台预取整首。 */
+    private boolean isUnmeteredNetwork() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) {
+            return false;
+        }
+        NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+
     /**
      * 初始化Media3 ExoPlayer
      * Media3相比ExoPlayer 2.x有更好的性能和格式支持
      */
     private void initializePlayer() {
-        exoPlayer = PlayerEngine.create(this);
+        exoPlayer = PlayerEngine.create(this, audioCache.dataSourceFactory());
         
         playerListener = new Player.Listener() {
             @Override
@@ -285,7 +306,12 @@ public class AudioPlayerService extends Service {
                 }
                 
                 if (playbackState == Player.STATE_ENDED) {
-                    // 播放结束，并保存状态
+                    // 整首播完：登记完整长度，下次断网可直接离线播放。
+                    com.baidu.carplayer.model.Song ended = queue.current();
+                    long duration = exoPlayer.getDuration();
+                    if (ended != null && duration > 0L) {
+                        audioCache.markComplete(ended.getFsId(), duration);
+                    }
                     savePlaybackState();
                     if (queue.getMode() == PlaybackQueue.Mode.SINGLE) {
                         // 单曲循环：重播当前歌（URL 已缓存，开销只剩缓冲）
@@ -457,14 +483,15 @@ public class AudioPlayerService extends Service {
     }
     
     /**
-     * 播放音频
-     * ExoPlayer 2.19.1对ALAC等格式有更好的支持
+     * 播放媒体项。调用方通过 MediaItem.customCacheKey 绑定稳定的 fsId 缓存键，
+     * 使带不同 access_token 的下载链接命中同一份本地缓存。
      */
-    private void play(String url) {
+    private void play(MediaItem item) {
         if (destroyed || exoPlayer == null) {
             Log.w(TAG, "播放器已销毁，忽略播放请求");
             return;
         }
+        String url = item.localConfiguration != null ? item.localConfiguration.uri.toString() : "";
         Log.d(TAG, "开始播放音频 URL=" + LogRedactor.redact(url));
         
         // ALAC/m4a 依赖硬件解码器，车机上可能解码失败，留一条警告便于排查。
@@ -485,7 +512,7 @@ public class AudioPlayerService extends Service {
         // 请求音频焦点后再播放
         if (requestAudioFocus()) {
             loadFailed = false;
-            exoPlayer.setMediaItem(MediaItem.fromUri(url));
+            exoPlayer.setMediaItem(item);
             
             // 恢复命令的 seek 和 autoplay 意图由同一 generation 绑定。
             PlaybackCommand command = requestTracker.current();
@@ -577,13 +604,20 @@ public class AudioPlayerService extends Service {
         Log.d(TAG, "seekToPosition: " + seekToPosition);
         publishPlaybackState();
         loadTimingPending = true;
-        String cachedUrl = downloadUrlRepository.getCachedUrl(song.getFsId());
-        if (cachedUrl != null) {
-            // 缓存命中：零 API 往返，立即开始缓冲
-            Log.d(TAG, "下载链接缓存命中，直接播放");
-            play(cachedUrl);
+        long fsId = song.getFsId();
+        if (audioCache.isComplete(fsId)) {
+            // 整首已在本地：完全跳过 filemetas 请求，断网/隧道里也能立即播放。
+            Log.d(TAG, "离线缓存命中，跳过取链接直接播放 fsId=" + fsId);
+            play(audioCache.offlineMediaItem(fsId));
         } else {
-            playFromBaiduPan(song, requestGeneration);
+            String cachedUrl = downloadUrlRepository.getCachedUrl(fsId);
+            if (cachedUrl != null) {
+                // 链接缓存命中：零 API 往返，立即开始缓冲并继续落盘。
+                Log.d(TAG, "下载链接缓存命中，直接播放");
+                play(audioCache.mediaItem(cachedUrl, fsId));
+            } else {
+                playFromBaiduPan(song, requestGeneration);
+            }
         }
         
         if (saveState) {
@@ -656,7 +690,7 @@ public class AudioPlayerService extends Service {
                 pendingUrlRequest = null;
                 Log.d(TAG, "加载耗时: 取链接 "
                         + (android.os.SystemClock.elapsedRealtime() - loadStartMs) + "ms");
-                play(playableUrl);
+                play(audioCache.mediaItem(playableUrl, song.getFsId()));
             }
 
             @Override
@@ -1148,6 +1182,10 @@ public class AudioPlayerService extends Service {
     public void onDestroy() {
         commandHandler.removeCallbacks(prefetchArmRunnable);
         nextUpPreloader.dispose();
+        if (audioCache != null) {
+            audioCache.release();
+            audioCache = null;
+        }
         // 先使所有异步播放回调失效，再释放播放器。
         destroyed = true;
         requestTracker.close();

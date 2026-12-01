@@ -204,6 +204,22 @@ public class NextUpPreloaderTest {
     }
 
     @Test
+    public void audioPrefetcherReceivesResolvedUrl() {
+        PlaybackQueue queue = new PlaybackQueue();
+        queue.setSongs(songs(3));
+        FakeRepo repo = new FakeRepo();
+        final java.util.List<Long> started = new java.util.ArrayList<>();
+        NextUpPreloader.AudioPrefetcher prefetcher = (fsId, url) -> {
+            started.add(fsId);
+            assertEquals("http://fake/" + fsId, url);
+        };
+        NextUpPreloader preloader = new NextUpPreloader(queue, repo, prefetcher);
+
+        preloader.setEnabled(true);
+        assertEquals(java.util.Collections.singletonList(1001L), started);
+    }
+
+    @Test
     public void disposeUnsubscribesQueue() {
         PlaybackQueue queue = new PlaybackQueue();
         queue.setSongs(songs(3));
